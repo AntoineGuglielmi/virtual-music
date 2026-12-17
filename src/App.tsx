@@ -238,7 +238,7 @@ export default function App() {
       try {
         stream = await navigator.mediaDevices.getUserMedia({
           audio: false,
-          video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 720 } },
+          video: { width: { ideal: 1280 }, height: { ideal: 720 } },
         });
         if (!active || !videoRef.current) {
           stream.getTracks().forEach((track) => track.stop());
@@ -246,9 +246,33 @@ export default function App() {
         }
         videoRef.current.srcObject = stream;
         await videoRef.current.play();
-        setCameraReady(true);
-      } catch {
-        setCameraError("Camera access is unavailable. Check your browser permissions and try again.");
+        if (videoRef.current.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+          setCameraReady(true);
+        } else {
+          await new Promise<void>((resolve, reject) => {
+            const video = videoRef.current;
+            if (!video) {
+              reject(new Error("Camera video element is unavailable."));
+              return;
+            }
+            const onLoaded = () => {
+              video.removeEventListener("loadeddata", onLoaded);
+              video.removeEventListener("error", onError);
+              resolve();
+            };
+            const onError = () => {
+              video.removeEventListener("loadeddata", onLoaded);
+              video.removeEventListener("error", onError);
+              reject(new Error("The camera stream could not provide video frames."));
+            };
+            video.addEventListener("loadeddata", onLoaded, { once: true });
+            video.addEventListener("error", onError, { once: true });
+          });
+          setCameraReady(true);
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Unknown camera error.";
+        setCameraError(`Camera could not start: ${message}`);
       }
     }
 
@@ -279,8 +303,6 @@ export default function App() {
           source.width = video.videoWidth;
           source.height = video.videoHeight;
         }
-        sourceContext.drawImage(video, 0, 0, source.width, source.height);
-
         if (calibrated && pointsRef.current.length === 4) {
           if (time - lastDetection > 300) {
             const success = rectifyFrame(source, warped, pointsRef.current);
@@ -298,7 +320,7 @@ export default function App() {
             canvas.width = video.videoWidth;
             canvas.height = video.videoHeight;
           }
-          context.drawImage(video, 0, 0, canvas.width, canvas.height);
+          context.clearRect(0, 0, canvas.width, canvas.height);
           pointsRef.current.forEach((point, index) => {
             context.beginPath();
             context.arc(point.x, point.y, 10, 0, Math.PI * 2);
@@ -380,10 +402,10 @@ export default function App() {
 
         <div className="camera-layout">
           <div className="camera-panel">
-            <video ref={videoRef} className="hidden-video" playsInline muted />
+            <video ref={videoRef} className={calibrated ? "camera-video video-hidden" : "camera-video"} playsInline muted />
             <canvas
               ref={liveCanvasRef}
-              className={calibrated ? "camera-canvas canvas-hidden" : "camera-canvas"}
+              className={calibrated ? "camera-canvas canvas-hidden" : "camera-canvas live-overlay"}
               onClick={handleCanvasClick}
               aria-label="Camera preview. Select the four corners of your drawn keyboard."
             />
