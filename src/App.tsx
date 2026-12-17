@@ -703,7 +703,7 @@ export default function App() {
                   <span>keys under fingertips</span>
                 </div>
                 <p className="helper-copy">
-                  The hand skeleton appears over the camera preview. The index fingertip is projected onto the flattened keyboard to estimate the key underneath it.
+                  The hand skeleton appears over the camera preview. All five fingertips from each detected hand are projected onto the flattened keyboard to estimate the keys underneath them.
                   {handStatus}
                 </p>
                 <button className="button button-secondary" onClick={reset}>Calibrate again</button>
