@@ -112,6 +112,8 @@ function createCameraToKeyboardMapper(points: Point[]) {
   };
 }
 
+const FINGERTIP_INDICES = [4, 8, 12, 16, 20];
+
 const HAND_CONNECTIONS: Array<[number, number]> = [
   [0, 1], [1, 2], [2, 3], [3, 4],
   [0, 5], [5, 6], [6, 7], [7, 8],
@@ -300,7 +302,7 @@ export default function App() {
   const handCanvasRef = useRef<HTMLCanvasElement>(null);
   const keyboardOverlayRef = useRef<HTMLCanvasElement>(null);
   const handLandmarkerRef = useRef<HandLandmarker | null>(null);
-  const boundariesRef = useRef<number[]>([0, OUTPUT_WIDTH]);
+  const boundariesRef = useRef<number[]>([]);
   const cameraToKeyboardRef = useRef<((x: number, y: number) => Point) | null>(null);
   const lastHandVideoTimeRef = useRef(-1);
   const pointsRef = useRef<Point[]>([]);
@@ -312,7 +314,7 @@ export default function App() {
   const [blackKeyCount, setBlackKeyCount] = useState(0);
   const [rectificationError, setRectificationError] = useState("");
   const [handStatus, setHandStatus] = useState("Loading hand tracking…");
-  const [hoveredKey, setHoveredKey] = useState<number | null>(null);
+  const [hoveredKeys, setHoveredKeys] = useState<number[]>([]);
 
   pointsRef.current = points;
 
@@ -440,9 +442,9 @@ export default function App() {
     setKeyCount(0);
     setBlackKeyCount(0);
     setRectificationError("");
-    boundariesRef.current = [0, OUTPUT_WIDTH];
+    boundariesRef.current = [];
     cameraToKeyboardRef.current = null;
-    setHoveredKey(null);
+    setHoveredKeys([]);
     setHandStatus("Show your hand above the keyboard.");
     const overlay = keyboardOverlayRef.current?.getContext("2d");
     if (overlay && keyboardOverlayRef.current) overlay.clearRect(0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT);
@@ -520,8 +522,8 @@ export default function App() {
             const result = landmarker.detectForVideo(video, time);
             const mapper = cameraToKeyboardRef.current;
             const boundaries = boundariesRef.current;
-            let nextHoveredKey: number | null = null;
-            let mappedTip: Point | null = null;
+            const nextHoveredKeys = new Set<number>();
+            const mappedTips: Point[] = [];
 
             result.landmarks.forEach((hand) => {
               context.strokeStyle = "rgba(196, 181, 253, 0.9)";
@@ -535,52 +537,53 @@ export default function App() {
               });
               hand.forEach((landmark, index) => {
                 context.beginPath();
-                context.fillStyle = index === 8 ? "#fbbf24" : "#a78bfa";
+                context.fillStyle = FINGERTIP_INDICES.includes(index) ? "#fbbf24" : "#a78bfa";
                 context.arc(
                   landmark.x * canvas.width,
                   landmark.y * canvas.height,
-                  index === 8 ? canvas.width * 0.009 : canvas.width * 0.0035,
+                  FINGERTIP_INDICES.includes(index) ? canvas.width * 0.007 : canvas.width * 0.0035,
                   0,
                   Math.PI * 2,
                 );
                 context.fill();
               });
 
-              if (mapper) {
-                const tip = mapper(hand[8].x, hand[8].y);
-                if (tip.x >= 0 && tip.x <= 1 && tip.y >= 0 && tip.y <= 1) {
-                  mappedTip = tip;
+              if (mapper && boundaries.length > 2) {
+                FINGERTIP_INDICES.forEach((tipIndex) => {
+                  const tip = mapper(hand[tipIndex].x, hand[tipIndex].y);
+                  if (tip.x < 0 || tip.x > 1 || tip.y < 0 || tip.y > 1) return;
+                  mappedTips.push(tip);
                   const x = tip.x * OUTPUT_WIDTH;
                   for (let key = 0; key < boundaries.length - 1; key += 1) {
                     if (x >= boundaries[key] && x < boundaries[key + 1]) {
-                      nextHoveredKey = key;
+                      nextHoveredKeys.add(key);
                       break;
                     }
                   }
-                }
+                });
               }
             });
 
-            setHoveredKey(nextHoveredKey);
+            setHoveredKeys([...nextHoveredKeys]);
             const overlay = keyboardOverlayRef.current;
             const overlayContext = overlay?.getContext("2d");
             if (overlay && overlayContext) {
               overlayContext.clearRect(0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT);
-              if (nextHoveredKey !== null) {
-                const left = boundaries[nextHoveredKey];
-                const right = boundaries[nextHoveredKey + 1];
+              nextHoveredKeys.forEach((key) => {
+                const left = boundaries[key];
+                const right = boundaries[key + 1];
                 overlayContext.fillStyle = "rgba(251, 191, 36, 0.28)";
                 overlayContext.fillRect(left, 0, right - left, OUTPUT_HEIGHT);
                 overlayContext.strokeStyle = "#d97706";
                 overlayContext.lineWidth = 5;
                 overlayContext.strokeRect(left + 2, 2, right - left - 4, OUTPUT_HEIGHT - 4);
-                if (mappedTip) {
-                  overlayContext.beginPath();
-                  overlayContext.arc(mappedTip.x * OUTPUT_WIDTH, mappedTip.y * OUTPUT_HEIGHT, 12, 0, Math.PI * 2);
-                  overlayContext.fillStyle = "#f59e0b";
-                  overlayContext.fill();
-                }
-              }
+              });
+              mappedTips.forEach((tip) => {
+                overlayContext.beginPath();
+                overlayContext.arc(tip.x * OUTPUT_WIDTH, tip.y * OUTPUT_HEIGHT, 12, 0, Math.PI * 2);
+                overlayContext.fillStyle = "#f59e0b";
+                overlayContext.fill();
+              });
             }
           }
         }
@@ -696,8 +699,8 @@ export default function App() {
                 <div className="stat"><strong>{keyCount}</strong><span>white key sections</span></div>
                 <div className="stat"><strong>{blackKeyCount}</strong><span>black keys spotted</span></div>
                 <div className="stat">
-                  <strong>{hoveredKey === null ? "—" : hoveredKey + 1}</strong>
-                  <span>key under index finger</span>
+                  <strong>{hoveredKeys.length === 0 ? "—" : hoveredKeys.map((key) => key + 1).join(" · ")}</strong>
+                  <span>keys under fingertips</span>
                 </div>
                 <p className="helper-copy">
                   The hand skeleton appears over the camera preview. The index fingertip is projected onto the flattened keyboard to estimate the key underneath it.
