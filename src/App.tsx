@@ -420,14 +420,30 @@ export default function App() {
         </div>
 
         <div className="camera-layout">
-          <div className="camera-panel">
-            <video ref={videoRef} className="camera-video" playsInline muted />
-            <canvas
-              ref={liveCanvasRef}
-              className="camera-canvas live-overlay"
-              onClick={handleCanvasClick}
-              aria-label="Camera preview. Select the four corners of your drawn keyboard."
-            />
+          <div className="preview-column">
+            <div className="camera-panel">
+              <video ref={videoRef} className="camera-video" playsInline muted />
+              <canvas
+                ref={liveCanvasRef}
+                className="camera-canvas live-overlay"
+                onClick={handleCanvasClick}
+                aria-label="Camera preview. Select the four corners of your drawn keyboard."
+              />
+              {!cameraReady && !cameraError && <div className="camera-placeholder">Starting camera…</div>}
+              {cameraError && <div className="camera-placeholder camera-error">{cameraError}</div>}
+              {!calibrated && cameraReady && (
+                <div className="camera-hint">
+                  {points.length < 4
+                    ? [
+                        "1 · Left end of the black-key edge.",
+                        "2 · Right end of the black-key edge.",
+                        "3 · Right end of the white-key edge.",
+                        "4 · Left end of the white-key edge.",
+                      ][points.length]
+                    : "Four corners selected. Check the purple outline before detecting."}
+                </div>
+              )}
+            </div>
             <div className={calibrated ? "rectified-panel" : "rectified-panel rectified-hidden"}>
               <p className="eyebrow">RECTIFIED KEYBOARD</p>
               <canvas
@@ -437,20 +453,6 @@ export default function App() {
                 className="rectified-canvas"
               />
             </div>
-            {!cameraReady && !cameraError && <div className="camera-placeholder">Starting camera…</div>}
-            {cameraError && <div className="camera-placeholder camera-error">{cameraError}</div>}
-            {!calibrated && cameraReady && (
-              <div className="camera-hint">
-                {points.length < 4
-                  ? [
-                      "Click 1: left end of the black-key edge.",
-                      "Click 2: right end of the black-key edge.",
-                      "Click 3: right end of the white-key edge.",
-                      "Click 4: left end of the white-key edge.",
-                    ][points.length]
-                  : "Four corners selected. Check the purple outline before detecting."}
-              </div>
-            )}
           </div>
 
           <aside className="controls-panel">
