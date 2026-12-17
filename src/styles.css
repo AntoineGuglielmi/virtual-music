@@ -32,13 +32,16 @@ h2 { margin: 0; font-size: 24px; letter-spacing: -.04em; font-weight: 600; }
 .status { display: inline-flex; align-items: center; gap: 8px; color: #88857e; font: 11px 'DM Mono', monospace; white-space: nowrap; }
 .status > span { width: 7px; height: 7px; border-radius: 50%; background: #777; }
 .status-live > span { background: #8bd5a6; box-shadow: 0 0 12px #8bd5a688; }
-.camera-layout { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 24px; align-items: stretch; }
-.camera-panel { position: relative; overflow: hidden; min-height: 360px; display: flex; align-items: center; justify-content: center; border-radius: 12px; background: #090909; }
+.camera-layout { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 24px; align-items: start; }
+.preview-column { display: grid; gap: 18px; min-width: 0; }
+.camera-panel { position: relative; overflow: hidden; min-height: 0; display: block; border-radius: 12px; background: #090909; }
 .camera-video { display: block; width: 100%; height: auto; object-fit: contain; }
-.video-hidden { display: none; }
-.camera-canvas { display: block; width: 100%; height: auto; max-height: 580px; object-fit: contain; cursor: crosshair; }
+.camera-canvas { display: block; width: 100%; height: auto; object-fit: contain; cursor: crosshair; }
 .live-overlay { position: absolute; inset: 0; width: 100%; height: 100%; }
-.canvas-hidden { display: none; }
+.rectified-panel { overflow: hidden; padding: 14px; border-radius: 12px; background: #11110f; }
+.rectified-panel .eyebrow { margin-bottom: 10px; }
+.rectified-canvas { display: block; width: 100%; height: auto; border-radius: 6px; background: #fff; }
+.rectified-hidden { display: none; }
 .camera-hint { position: absolute; left: 16px; right: 16px; bottom: 16px; padding: 12px 14px; border: 1px solid #ffffff22; border-radius: 8px; background: #11110fdc; color: #f4f1eb; font-size: 12px; text-align: center; backdrop-filter: blur(12px); pointer-events: none; }
 .camera-placeholder { position: absolute; inset: 0; display: grid; place-items: center; padding: 32px; color: #aaa69e; font-size: 14px; text-align: center; }
 .camera-error { color: #f0a8a8; }
@@ -68,7 +71,7 @@ h3 { margin: 0 0 12px; font-size: 19px; letter-spacing: -.04em; }
   .intro { padding: 54px 0 44px; }
   .workspace { padding: 18px; }
   .camera-layout { grid-template-columns: 1fr; }
-  .camera-panel { min-height: 240px; }
+  .camera-panel { min-height: 0; }
   .controls-panel { padding-top: 8px; }
   .footer { flex-direction: column; }
 }
