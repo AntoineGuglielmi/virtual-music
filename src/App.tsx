@@ -34,12 +34,18 @@ function solveLinearSystem(matrix: number[][], values: number[]) {
 }
 
 function createPerspectiveMapper(points: Point[]) {
+  // Normalized coordinates keep the homography solver numerically stable.
   const destination = [
     { x: 0, y: 0 },
-    { x: OUTPUT_WIDTH, y: 0 },
-    { x: OUTPUT_WIDTH, y: OUTPUT_HEIGHT },
-    { x: 0, y: OUTPUT_HEIGHT },
+    { x: 1, y: 0 },
+    { x: 1, y: 1 },
+    { x: 0, y: 1 },
   ];
+  const area = Math.abs(points.reduce((sum, point, index) => {
+    const next = points[(index + 1) % points.length];
+    return sum + point.x * next.y - next.x * point.y;
+  }, 0)) / 2;
+  if (points.length !== 4 || area < 0.0005) return null;
   const equations: number[][] = [];
   const values: number[] = [];
 
@@ -88,9 +94,9 @@ function rectifyFrame(
 
   for (let y = 0; y < OUTPUT_HEIGHT; y += 1) {
     for (let x = 0; x < OUTPUT_WIDTH; x += 1) {
-      const sourcePoint = mapper(x, y);
-      const sx = Math.round(sourcePoint.x);
-      const sy = Math.round(sourcePoint.y);
+      const sourcePoint = mapper(x / (OUTPUT_WIDTH - 1), y / (OUTPUT_HEIGHT - 1));
+      const sx = Math.round(sourcePoint.x * (source.width - 1));
+      const sy = Math.round(sourcePoint.y * (source.height - 1));
       const targetIndex = (y * OUTPUT_WIDTH + x) * 4;
 
       if (sx < 0 || sy < 0 || sx >= source.width || sy >= source.height) {
@@ -173,40 +179,6 @@ function detectKeyboard(canvas: HTMLCanvasElement) {
   }
 
   return { boundaries, blackKeys };
-}
-
-function drawCalibration(canvas: HTMLCanvasElement, points: Point[]) {
-  const context = canvas.getContext("2d");
-  if (!context) return;
-
-  context.clearRect(0, 0, canvas.width, canvas.height);
-  if (points.length === 0) return;
-
-  context.save();
-  context.strokeStyle = "#a78bfa";
-  context.fillStyle = "#a78bfa";
-  context.lineWidth = 3;
-
-  if (points.length > 1) {
-    context.beginPath();
-    context.moveTo(points[0].x, points[0].y);
-    points.slice(1).forEach((point) => context.lineTo(point.x, point.y));
-    if (points.length === 4) context.closePath();
-    context.stroke();
-  }
-
-  points.forEach((point, index) => {
-    context.beginPath();
-    context.arc(point.x, point.y, 11, 0, Math.PI * 2);
-    context.fill();
-    context.font = "700 16px system-ui";
-    context.textAlign = "center";
-    context.textBaseline = "middle";
-    context.fillStyle = "#17131f";
-    context.fillText(String(index + 1), point.x, point.y);
-    context.fillStyle = "#a78bfa";
-  });
-  context.restore();
 }
 
 function drawDetection(
@@ -344,7 +316,6 @@ export default function App() {
 
         if (calibrated && pointsRef.current.length === 4) {
           sourceContext.drawImage(video, 0, 0, source.width, source.height);
-          drawCalibration(canvas, pointsRef.current);
           if (time - lastDetection > 300) {
             const success = rectifyFrame(source, warped, pointsRef.current);
             if (success) {
@@ -356,7 +327,7 @@ export default function App() {
             lastDetection = time;
           }
         } else {
-          drawCalibration(canvas, pointsRef.current);
+          context.clearRect(0, 0, canvas.width, canvas.height);
         }
       }
 
@@ -371,15 +342,12 @@ export default function App() {
     if (calibrated || points.length >= 4) return;
     const canvas = event.currentTarget;
     const bounds = canvas.getBoundingClientRect();
-    const scaleX = canvas.width / bounds.width;
-    const scaleY = canvas.height / bounds.height;
-    setPoints((current) => [
-      ...current,
-      {
-        x: (event.clientX - bounds.left) * scaleX,
-        y: (event.clientY - bounds.top) * scaleY,
-      },
-    ]);
+    const x = (event.clientX - bounds.left) / bounds.width;
+    const y = (event.clientY - bounds.top) / bounds.height;
+    setPoints((current) => [...current, {
+      x: Math.min(1, Math.max(0, x)),
+      y: Math.min(1, Math.max(0, y)),
+    }]);
   }, [calibrated, points.length]);
 
   const reset = () => {
@@ -412,7 +380,7 @@ export default function App() {
         <div className="workspace-heading">
           <div>
             <p className="eyebrow">01 / KEYBOARD DETECTION</p>
-            <h2>{calibrated ? "Keyboard mapped" : "Show us your drawing"}</h2>
+            <h2>{calibrated ? "Calibration complete" : "Show us your drawing"}</h2>
           </div>
           <span className={cameraReady ? "status status-live" : "status"}>
             <span />{cameraReady ? "Camera live" : "Waiting for camera"}
@@ -429,6 +397,23 @@ export default function App() {
                 onClick={handleCanvasClick}
                 aria-label="Camera preview. Select the four corners of your drawn keyboard."
               />
+              <svg className="calibration-overlay" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                {points.length > 1 && (
+                  <polyline
+                    points={points.map((point) => `${point.x * 100},${point.y * 100}`).join(" ")}
+                    fill="none"
+                    stroke="#a78bfa"
+                    strokeWidth="0.45"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                )}
+                {points.map((point, index) => (
+                  <g key={index}>
+                    <circle cx={point.x * 100} cy={point.y * 100} r="1.25" fill="#a78bfa" stroke="#17131f" strokeWidth="0.2" vectorEffect="non-scaling-stroke" />
+                    <text x={point.x * 100} y={point.y * 100} textAnchor="middle" dominantBaseline="central" fill="#17131f" fontSize="1.2" fontWeight="700">{index + 1}</text>
+                  </g>
+                ))}
+              </svg>
               {!cameraReady && !cameraError && <div className="camera-placeholder">Starting camera…</div>}
               {cameraError && <div className="camera-placeholder camera-error">{cameraError}</div>}
               {!calibrated && cameraReady && (
@@ -462,7 +447,7 @@ export default function App() {
                 <div className="stat"><strong>{keyCount}</strong><span>white key sections</span></div>
                 <div className="stat"><strong>{blackKeyCount}</strong><span>black keys spotted</span></div>
                 <p className="helper-copy">
-                  The live camera preview stays visible above. The corrected view below shows the keyboard flattened for detection. Purple lines and numbers are provisional detections, not musical notes yet.
+                  The selected quadrilateral is rectified below. Purple lines and numbers are provisional detections, not musical notes yet.
                 </p>
                 <button className="button button-secondary" onClick={reset}>Calibrate again</button>
               </>
