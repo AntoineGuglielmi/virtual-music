@@ -304,6 +304,7 @@ export default function App() {
           source.height = video.videoHeight;
         }
         if (calibrated && pointsRef.current.length === 4) {
+          sourceContext.drawImage(video, 0, 0, source.width, source.height);
           if (time - lastDetection > 300) {
             const success = rectifyFrame(source, warped, pointsRef.current);
             if (success) {
