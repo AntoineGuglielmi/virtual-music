@@ -402,6 +402,7 @@ export default function App() {
             if (success) {
               setRectificationError("");
               const detected = detectKeyboard(warped);
+              boundariesRef.current = detected.boundaries;
               setKeyCount(detected.boundaries.length - 1);
               setBlackKeyCount(detected.blackKeys.length);
               drawDetection(warped, detected.boundaries, detected.blackKeys);
@@ -440,11 +441,162 @@ export default function App() {
     setKeyCount(0);
     setBlackKeyCount(0);
     setRectificationError("");
+    boundariesRef.current = [0, OUTPUT_WIDTH];
+    cameraToKeyboardRef.current = null;
+    setHoveredKey(null);
+    const overlay = keyboardOverlayRef.current?.getContext("2d");
+    if (overlay && keyboardOverlayRef.current) overlay.clearRect(0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT);
   };
 
   const startDetection = () => {
-    if (points.length === 4) setCalibrated(true);
+    if (points.length === 4) {
+      cameraToKeyboardRef.current = createCameraToKeyboardMapper(points);
+      setCalibrated(true);
+    }
   };
+
+  useEffect(() => {
+    if (!cameraReady) return;
+    let cancelled = false;
+    let animationFrame = 0;
+    let lastInference = 0;
+
+    async function initializeHandTracking() {
+      try {
+        const vision = await FilesetResolver.forVisionTasks(
+          "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0/wasm",
+        );
+        const options = {
+          baseOptions: {
+            modelAssetPath: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+          },
+          runningMode: "VIDEO" as const,
+          numHands: 2,
+          minHandDetectionConfidence: 0.55,
+          minHandPresenceConfidence: 0.5,
+          minTrackingConfidence: 0.5,
+        };
+        let landmarker: HandLandmarker;
+        try {
+          landmarker = await HandLandmarker.createFromOptions(vision, {
+            ...options,
+            baseOptions: { ...options.baseOptions, delegate: "GPU" },
+          });
+        } catch {
+          landmarker = await HandLandmarker.createFromOptions(vision, {
+            ...options,
+            baseOptions: { ...options.baseOptions, delegate: "CPU" },
+          });
+        }
+        if (cancelled) {
+          landmarker.close();
+          return;
+        }
+        handLandmarkerRef.current = landmarker;
+        setHandStatus("Hand tracking ready.");
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Unknown MediaPipe error.";
+        setHandStatus(`Hand tracking unavailable: ${message}`);
+        return;
+      }
+
+      const renderHands = (time: number) => {
+        const video = videoRef.current;
+        const canvas = handCanvasRef.current;
+        const context = canvas?.getContext("2d");
+        const landmarker = handLandmarkerRef.current;
+
+        if (!cancelled && video && canvas && context && landmarker &&
+            video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && video.videoWidth > 0) {
+          if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+          }
+          context.clearRect(0, 0, canvas.width, canvas.height);
+
+          if (time - lastInference >= 45 && video.currentTime !== lastHandVideoTimeRef.current) {
+            lastInference = time;
+            lastHandVideoTimeRef.current = video.currentTime;
+            const result = landmarker.detectForVideo(video, time);
+            const mapper = cameraToKeyboardRef.current;
+            const boundaries = boundariesRef.current;
+            let nextHoveredKey: number | null = null;
+            let mappedTip: Point | null = null;
+
+            result.landmarks.forEach((hand) => {
+              context.strokeStyle = "rgba(196, 181, 253, 0.9)";
+              context.lineWidth = Math.max(2, canvas.width / 500);
+              context.lineCap = "round";
+              HAND_CONNECTIONS.forEach(([start, end]) => {
+                context.beginPath();
+                context.moveTo(hand[start].x * canvas.width, hand[start].y * canvas.height);
+                context.lineTo(hand[end].x * canvas.width, hand[end].y * canvas.height);
+                context.stroke();
+              });
+              hand.forEach((landmark, index) => {
+                context.beginPath();
+                context.fillStyle = index === 8 ? "#fbbf24" : "#a78bfa";
+                context.arc(
+                  landmark.x * canvas.width,
+                  landmark.y * canvas.height,
+                  index === 8 ? canvas.width * 0.009 : canvas.width * 0.0035,
+                  0,
+                  Math.PI * 2,
+                );
+                context.fill();
+              });
+
+              if (mapper && calibrated) {
+                const tip = mapper(hand[8].x, hand[8].y);
+                if (tip.x >= 0 && tip.x <= 1 && tip.y >= 0 && tip.y <= 1) {
+                  mappedTip = tip;
+                  const x = tip.x * OUTPUT_WIDTH;
+                  for (let key = 0; key < boundaries.length - 1; key += 1) {
+                    if (x >= boundaries[key] && x < boundaries[key + 1]) {
+                      nextHoveredKey = key;
+                      break;
+                    }
+                  }
+                }
+              }
+            });
+
+            setHoveredKey(nextHoveredKey);
+            const overlay = keyboardOverlayRef.current;
+            const overlayContext = overlay?.getContext("2d");
+            if (overlay && overlayContext) {
+              overlayContext.clearRect(0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT);
+              if (nextHoveredKey !== null) {
+                const left = boundaries[nextHoveredKey];
+                const right = boundaries[nextHoveredKey + 1];
+                overlayContext.fillStyle = "rgba(251, 191, 36, 0.28)";
+                overlayContext.fillRect(left, 0, right - left, OUTPUT_HEIGHT);
+                overlayContext.strokeStyle = "#d97706";
+                overlayContext.lineWidth = 5;
+                overlayContext.strokeRect(left + 2, 2, right - left - 4, OUTPUT_HEIGHT - 4);
+                if (mappedTip) {
+                  overlayContext.beginPath();
+                  overlayContext.arc(mappedTip.x * OUTPUT_WIDTH, mappedTip.y * OUTPUT_HEIGHT, 12, 0, Math.PI * 2);
+                  overlayContext.fillStyle = "#f59e0b";
+                  overlayContext.fill();
+                }
+              }
+            }
+          }
+        }
+        if (!cancelled) animationFrame = requestAnimationFrame(renderHands);
+      };
+      animationFrame = requestAnimationFrame(renderHands);
+    }
+
+    void initializeHandTracking();
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(animationFrame);
+      handLandmarkerRef.current?.close();
+      handLandmarkerRef.current = null;
+    };
+  }, [cameraReady, calibrated]);
 
   return (
     <main className="app-shell">
@@ -477,6 +629,7 @@ export default function App() {
             <div className="camera-panel">
               <canvas ref={sourceCanvasRef} className="source-canvas" aria-hidden="true" />
               <video ref={videoRef} className="camera-video" playsInline muted />
+              <canvas ref={handCanvasRef} className="hand-overlay" aria-hidden="true" />
               <canvas
                 ref={liveCanvasRef}
                 className="camera-canvas live-overlay"
@@ -518,12 +671,21 @@ export default function App() {
             <div className={calibrated ? "rectified-panel" : "rectified-panel rectified-hidden"}>
               <p className="eyebrow">RECTIFIED KEYBOARD</p>
               {rectificationError && <p className="rectification-error" role="alert">{rectificationError}</p>}
-              <canvas
-                ref={warpedCanvasRef}
-                width={OUTPUT_WIDTH}
-                height={OUTPUT_HEIGHT}
-                className="rectified-canvas"
-              />
+              <div className="rectified-canvas-wrap">
+                <canvas
+                  ref={warpedCanvasRef}
+                  width={OUTPUT_WIDTH}
+                  height={OUTPUT_HEIGHT}
+                  className="rectified-canvas"
+                />
+                <canvas
+                  ref={keyboardOverlayRef}
+                  width={OUTPUT_WIDTH}
+                  height={OUTPUT_HEIGHT}
+                  className="keyboard-overlay"
+                  aria-hidden="true"
+                />
+              </div>
             </div>
           </div>
 
@@ -533,8 +695,13 @@ export default function App() {
                 <p className="eyebrow">DETECTION RESULTS</p>
                 <div className="stat"><strong>{keyCount}</strong><span>white key sections</span></div>
                 <div className="stat"><strong>{blackKeyCount}</strong><span>black keys spotted</span></div>
+                <div className="stat">
+                  <strong>{hoveredKey === null ? "—" : hoveredKey + 1}</strong>
+                  <span>key under index finger</span>
+                </div>
                 <p className="helper-copy">
-                  The selected quadrilateral is rectified below. Purple lines and numbers are provisional detections, not musical notes yet.
+                  The hand skeleton appears over the camera preview. The index fingertip is projected onto the flattened keyboard to estimate the key underneath it.
+                  {handStatus}
                 </p>
                 <button className="button button-secondary" onClick={reset}>Calibrate again</button>
               </>
