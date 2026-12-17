@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
-import { FilesetResolver, HandLandmarker, type HandLandmarkerResult } from "@mediapipe/tasks-vision";
+import { FilesetResolver, HandLandmarker } from "@mediapipe/tasks-vision";
 
 type Point = { x: number; y: number };
 
 const OUTPUT_WIDTH = 1200;
 const OUTPUT_HEIGHT = 420;
-const DARK_THRESHOLD = 105;
 
 function solveLinearSystem(matrix: number[][], values: number[]) {
   const size = values.length;
@@ -444,6 +443,7 @@ export default function App() {
     boundariesRef.current = [0, OUTPUT_WIDTH];
     cameraToKeyboardRef.current = null;
     setHoveredKey(null);
+    setHandStatus("Show your hand above the keyboard.");
     const overlay = keyboardOverlayRef.current?.getContext("2d");
     if (overlay && keyboardOverlayRef.current) overlay.clearRect(0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT);
   };
@@ -546,7 +546,7 @@ export default function App() {
                 context.fill();
               });
 
-              if (mapper && calibrated) {
+              if (mapper) {
                 const tip = mapper(hand[8].x, hand[8].y);
                 if (tip.x >= 0 && tip.x <= 1 && tip.y >= 0 && tip.y <= 1) {
                   mappedTip = tip;
@@ -596,7 +596,7 @@ export default function App() {
       handLandmarkerRef.current?.close();
       handLandmarkerRef.current = null;
     };
-  }, [cameraReady, calibrated]);
+  }, [cameraReady]);
 
   return (
     <main className="app-shell">
