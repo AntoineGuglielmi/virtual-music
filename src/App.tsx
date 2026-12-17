@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
 
 type Point = { x: number; y: number };
 
@@ -183,7 +183,6 @@ function drawDetection(
   const context = canvas.getContext("2d");
   if (!context) return;
 
-  const width = canvas.width;
   const height = canvas.height;
   context.save();
   context.lineWidth = 3;
@@ -327,7 +326,7 @@ export default function App() {
     return () => cancelAnimationFrame(frame);
   }, [calibrated]);
 
-  const handleCanvasClick = useCallback((event: React.MouseEvent<HTMLCanvasElement>) => {
+  const handleCanvasClick = useCallback((event: MouseEvent<HTMLCanvasElement>) => {
     if (calibrated || points.length >= 4) return;
     const canvas = event.currentTarget;
     const bounds = canvas.getBoundingClientRect();
