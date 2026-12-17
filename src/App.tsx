@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
+import { FilesetResolver, HandLandmarker, type HandLandmarkerResult } from "@mediapipe/tasks-vision";
 
 type Point = { x: number; y: number };
 
@@ -74,6 +75,52 @@ function createPerspectiveMapper(points: Point[]) {
     };
   };
 }
+
+
+function createCameraToKeyboardMapper(points: Point[]) {
+  const destination = [
+    { x: 0, y: 0 },
+    { x: 1, y: 0 },
+    { x: 1, y: 1 },
+    { x: 0, y: 1 },
+  ];
+  const equations: number[][] = [];
+  const values: number[] = [];
+
+  points.forEach((source, index) => {
+    const target = destination[index];
+    equations.push([
+      source.x, source.y, 1, 0, 0, 0,
+      -target.x * source.x, -target.x * source.y,
+    ]);
+    values.push(target.x);
+    equations.push([
+      0, 0, 0, source.x, source.y, 1,
+      -target.y * source.x, -target.y * source.y,
+    ]);
+    values.push(target.y);
+  });
+
+  const homography = solveLinearSystem(equations, values);
+  if (!homography) return null;
+
+  return (x: number, y: number): Point => {
+    const denominator = homography[6] * x + homography[7] * y + 1;
+    return {
+      x: (homography[0] * x + homography[1] * y + homography[2]) / denominator,
+      y: (homography[3] * x + homography[4] * y + homography[5]) / denominator,
+    };
+  };
+}
+
+const HAND_CONNECTIONS: Array<[number, number]> = [
+  [0, 1], [1, 2], [2, 3], [3, 4],
+  [0, 5], [5, 6], [6, 7], [7, 8],
+  [5, 9], [9, 10], [10, 11], [11, 12],
+  [9, 13], [13, 14], [14, 15], [15, 16],
+  [13, 17], [17, 18], [18, 19], [19, 20],
+  [0, 17],
+];
 
 function rectifyFrame(
   source: HTMLCanvasElement,
@@ -251,6 +298,12 @@ export default function App() {
   const liveCanvasRef = useRef<HTMLCanvasElement>(null);
   const warpedCanvasRef = useRef<HTMLCanvasElement>(null);
   const sourceCanvasRef = useRef<HTMLCanvasElement>(null);
+  const handCanvasRef = useRef<HTMLCanvasElement>(null);
+  const keyboardOverlayRef = useRef<HTMLCanvasElement>(null);
+  const handLandmarkerRef = useRef<HandLandmarker | null>(null);
+  const boundariesRef = useRef<number[]>([0, OUTPUT_WIDTH]);
+  const cameraToKeyboardRef = useRef<((x: number, y: number) => Point) | null>(null);
+  const lastHandVideoTimeRef = useRef(-1);
   const pointsRef = useRef<Point[]>([]);
   const [cameraError, setCameraError] = useState("");
   const [cameraReady, setCameraReady] = useState(false);
@@ -259,6 +312,8 @@ export default function App() {
   const [keyCount, setKeyCount] = useState(0);
   const [blackKeyCount, setBlackKeyCount] = useState(0);
   const [rectificationError, setRectificationError] = useState("");
+  const [handStatus, setHandStatus] = useState("Loading hand tracking…");
+  const [hoveredKey, setHoveredKey] = useState<number | null>(null);
 
   pointsRef.current = points;
 
