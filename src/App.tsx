@@ -1,0 +1,449 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+
+type Point = { x: number; y: number };
+
+const OUTPUT_WIDTH = 1200;
+const OUTPUT_HEIGHT = 420;
+const DARK_THRESHOLD = 105;
+
+function solveLinearSystem(matrix: number[][], values: number[]) {
+  const size = values.length;
+  const rows = matrix.map((row, index) => [...row, values[index]]);
+
+  for (let column = 0; column < size; column += 1) {
+    let pivot = column;
+    for (let row = column + 1; row < size; row += 1) {
+      if (Math.abs(rows[row][column]) > Math.abs(rows[pivot][column])) pivot = row;
+    }
+    [rows[column], rows[pivot]] = [rows[pivot], rows[column]];
+
+    const divisor = rows[column][column];
+    if (Math.abs(divisor) < 1e-10) return null;
+    for (let cell = column; cell <= size; cell += 1) rows[column][cell] /= divisor;
+
+    for (let row = 0; row < size; row += 1) {
+      if (row === column) continue;
+      const factor = rows[row][column];
+      for (let cell = column; cell <= size; cell += 1) {
+        rows[row][cell] -= factor * rows[column][cell];
+      }
+    }
+  }
+
+  return rows.map((row) => row[size]);
+}
+
+function createPerspectiveMapper(points: Point[]) {
+  const destination = [
+    { x: 0, y: 0 },
+    { x: OUTPUT_WIDTH, y: 0 },
+    { x: OUTPUT_WIDTH, y: OUTPUT_HEIGHT },
+    { x: 0, y: OUTPUT_HEIGHT },
+  ];
+  const equations: number[][] = [];
+  const values: number[] = [];
+
+  destination.forEach((point, index) => {
+    const source = points[index];
+    equations.push([
+      point.x, point.y, 1, 0, 0, 0,
+      -source.x * point.x, -source.x * point.y,
+    ]);
+    values.push(source.x);
+    equations.push([
+      0, 0, 0, point.x, point.y, 1,
+      -source.y * point.x, -source.y * point.y,
+    ]);
+    values.push(source.y);
+  });
+
+  const homography = solveLinearSystem(equations, values);
+  if (!homography) return null;
+
+  return (x: number, y: number): Point => {
+    const denominator = homography[6] * x + homography[7] * y + 1;
+    return {
+      x: (homography[0] * x + homography[1] * y + homography[2]) / denominator,
+      y: (homography[3] * x + homography[4] * y + homography[5]) / denominator,
+    };
+  };
+}
+
+function rectifyFrame(
+  source: HTMLCanvasElement,
+  target: HTMLCanvasElement,
+  points: Point[],
+) {
+  const mapper = createPerspectiveMapper(points);
+  if (!mapper) return false;
+
+  const sourceContext = source.getContext("2d", { willReadFrequently: true });
+  const targetContext = target.getContext("2d", { willReadFrequently: true });
+  if (!sourceContext || !targetContext) return false;
+
+  const sourceImage = sourceContext.getImageData(0, 0, source.width, source.height);
+  const output = targetContext.createImageData(OUTPUT_WIDTH, OUTPUT_HEIGHT);
+  const sourceData = sourceImage.data;
+  const outputData = output.data;
+
+  for (let y = 0; y < OUTPUT_HEIGHT; y += 1) {
+    for (let x = 0; x < OUTPUT_WIDTH; x += 1) {
+      const sourcePoint = mapper(x, y);
+      const sx = Math.round(sourcePoint.x);
+      const sy = Math.round(sourcePoint.y);
+      const targetIndex = (y * OUTPUT_WIDTH + x) * 4;
+
+      if (sx < 0 || sy < 0 || sx >= source.width || sy >= source.height) {
+        outputData[targetIndex + 3] = 255;
+        continue;
+      }
+
+      const sourceIndex = (sy * source.width + sx) * 4;
+      outputData[targetIndex] = sourceData[sourceIndex];
+      outputData[targetIndex + 1] = sourceData[sourceIndex + 1];
+      outputData[targetIndex + 2] = sourceData[sourceIndex + 2];
+      outputData[targetIndex + 3] = 255;
+    }
+  }
+
+  targetContext.putImageData(output, 0, 0);
+  return true;
+}
+
+function detectKeyboard(canvas: HTMLCanvasElement) {
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  if (!context) return { boundaries: [0, OUTPUT_WIDTH], blackKeys: [] as number[] };
+
+  const { data } = context.getImageData(0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT);
+  const darknessByColumn = new Array<number>(OUTPUT_WIDTH).fill(0);
+  const startY = Math.floor(OUTPUT_HEIGHT * 0.48);
+  const endY = Math.floor(OUTPUT_HEIGHT * 0.94);
+  const sampleCount = endY - startY;
+
+  for (let x = 0; x < OUTPUT_WIDTH; x += 1) {
+    let darkPixels = 0;
+    for (let y = startY; y < endY; y += 2) {
+      const index = (y * OUTPUT_WIDTH + x) * 4;
+      const luminance = data[index] * 0.299 + data[index + 1] * 0.587 + data[index + 2] * 0.114;
+      if (luminance < DARK_THRESHOLD) darkPixels += 1;
+    }
+    darknessByColumn[x] = darkPixels / (sampleCount / 2);
+  }
+
+  const groups: number[] = [];
+  let groupStart = -1;
+  for (let x = 8; x < OUTPUT_WIDTH - 8; x += 1) {
+    if (darknessByColumn[x] > 0.2) {
+      if (groupStart === -1) groupStart = x;
+    } else if (groupStart !== -1) {
+      const center = Math.round((groupStart + x - 1) / 2);
+      if (center > OUTPUT_WIDTH * 0.025 && center < OUTPUT_WIDTH * 0.975) groups.push(center);
+      groupStart = -1;
+    }
+  }
+  if (groupStart !== -1) groups.push(Math.round((groupStart + OUTPUT_WIDTH - 9) / 2));
+
+  const filtered = groups.filter((value, index) => {
+    if (index === 0) return true;
+    return value - groups[index - 1] > OUTPUT_WIDTH * 0.035;
+  });
+  const boundaries = [0, ...filtered, OUTPUT_WIDTH];
+
+  const blackKeys: number[] = [];
+  for (let key = 0; key < boundaries.length - 1; key += 1) {
+    const left = boundaries[key];
+    const right = boundaries[key + 1];
+    const innerLeft = Math.floor(left + (right - left) * 0.18);
+    const innerRight = Math.ceil(right - (right - left) * 0.18);
+    const top = Math.floor(OUTPUT_HEIGHT * 0.08);
+    const bottom = Math.floor(OUTPUT_HEIGHT * 0.43);
+    let dark = 0;
+    let total = 0;
+
+    for (let y = top; y < bottom; y += 3) {
+      for (let x = innerLeft; x < innerRight; x += 3) {
+        const index = (y * OUTPUT_WIDTH + x) * 4;
+        const luminance = data[index] * 0.299 + data[index + 1] * 0.587 + data[index + 2] * 0.114;
+        if (luminance < DARK_THRESHOLD) dark += 1;
+        total += 1;
+      }
+    }
+
+    if (total > 0 && dark / total > 0.22) blackKeys.push(key);
+  }
+
+  return { boundaries, blackKeys };
+}
+
+function drawDetection(
+  canvas: HTMLCanvasElement,
+  boundaries: number[],
+  blackKeys: number[],
+) {
+  const context = canvas.getContext("2d");
+  if (!context) return;
+
+  const width = canvas.width;
+  const height = canvas.height;
+  context.save();
+  context.lineWidth = 3;
+  context.strokeStyle = "#8b5cf6";
+  context.fillStyle = "#8b5cf6";
+
+  boundaries.forEach((x, index) => {
+    if (index === 0 || index === boundaries.length - 1) return;
+    context.beginPath();
+    context.moveTo(x, height * 0.42);
+    context.lineTo(x, height * 0.98);
+    context.stroke();
+  });
+
+  blackKeys.forEach((keyIndex) => {
+    const left = boundaries[keyIndex];
+    const right = boundaries[keyIndex + 1];
+    context.fillStyle = "rgba(139, 92, 246, 0.18)";
+    context.fillRect(left, 0, right - left, height * 0.44);
+  });
+
+  const keyCount = boundaries.length - 1;
+  for (let key = 0; key < keyCount; key += 1) {
+    const center = (boundaries[key] + boundaries[key + 1]) / 2;
+    context.font = "600 22px Inter, system-ui, sans-serif";
+    context.textAlign = "center";
+    context.fillStyle = "#6d28d9";
+    context.fillText(String(key + 1), center, height * 0.86);
+  }
+  context.restore();
+}
+
+export default function App() {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const liveCanvasRef = useRef<HTMLCanvasElement>(null);
+  const warpedCanvasRef = useRef<HTMLCanvasElement>(null);
+  const sourceCanvasRef = useRef<HTMLCanvasElement>(null);
+  const pointsRef = useRef<Point[]>([]);
+  const [cameraError, setCameraError] = useState("");
+  const [cameraReady, setCameraReady] = useState(false);
+  const [points, setPoints] = useState<Point[]>([]);
+  const [calibrated, setCalibrated] = useState(false);
+  const [keyCount, setKeyCount] = useState(0);
+  const [blackKeyCount, setBlackKeyCount] = useState(0);
+
+  pointsRef.current = points;
+
+  useEffect(() => {
+    let stream: MediaStream | null = null;
+    let active = true;
+
+    async function startCamera() {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 720 } },
+        });
+        if (!active || !videoRef.current) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        videoRef.current.srcObject = stream;
+        await videoRef.current.play();
+        setCameraReady(true);
+      } catch {
+        setCameraError("Camera access is unavailable. Check your browser permissions and try again.");
+      }
+    }
+
+    void startCamera();
+    return () => {
+      active = false;
+      stream?.getTracks().forEach((track) => track.stop());
+    };
+  }, []);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    const canvas = liveCanvasRef.current;
+    const source = sourceCanvasRef.current;
+    const warped = warpedCanvasRef.current;
+    if (!video || !canvas || !source || !warped) return;
+
+    const context = canvas.getContext("2d");
+    const sourceContext = source.getContext("2d");
+    if (!context || !sourceContext) return;
+
+    let frame = 0;
+    let lastDetection = 0;
+
+    const render = (time: number) => {
+      if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && video.videoWidth > 0) {
+        if (source.width !== video.videoWidth || source.height !== video.videoHeight) {
+          source.width = video.videoWidth;
+          source.height = video.videoHeight;
+        }
+        sourceContext.drawImage(video, 0, 0, source.width, source.height);
+
+        if (calibrated && pointsRef.current.length === 4) {
+          if (time - lastDetection > 300) {
+            const success = rectifyFrame(source, warped, pointsRef.current);
+            if (success) {
+              const detected = detectKeyboard(warped);
+              setKeyCount(detected.boundaries.length - 1);
+              setBlackKeyCount(detected.blackKeys.length);
+              drawDetection(warped, detected.boundaries, detected.blackKeys);
+            }
+            lastDetection = time;
+          }
+          context.clearRect(0, 0, canvas.width, canvas.height);
+        } else {
+          if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+          }
+          context.drawImage(video, 0, 0, canvas.width, canvas.height);
+          pointsRef.current.forEach((point, index) => {
+            context.beginPath();
+            context.arc(point.x, point.y, 10, 0, Math.PI * 2);
+            context.fillStyle = "#a78bfa";
+            context.fill();
+            context.font = "bold 18px system-ui";
+            context.fillStyle = "#171717";
+            context.fillText(String(index + 1), point.x - 5, point.y + 6);
+          });
+          if (pointsRef.current.length > 1) {
+            context.beginPath();
+            context.moveTo(pointsRef.current[0].x, pointsRef.current[0].y);
+            pointsRef.current.slice(1).forEach((point) => context.lineTo(point.x, point.y));
+            context.strokeStyle = "#a78bfa";
+            context.lineWidth = 3;
+            context.stroke();
+          }
+        }
+      }
+
+      frame = requestAnimationFrame(render);
+    };
+
+    frame = requestAnimationFrame(render);
+    return () => cancelAnimationFrame(frame);
+  }, [calibrated]);
+
+  const handleCanvasClick = useCallback((event: React.MouseEvent<HTMLCanvasElement>) => {
+    if (calibrated || points.length >= 4) return;
+    const canvas = event.currentTarget;
+    const bounds = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / bounds.width;
+    const scaleY = canvas.height / bounds.height;
+    setPoints((current) => [
+      ...current,
+      {
+        x: (event.clientX - bounds.left) * scaleX,
+        y: (event.clientY - bounds.top) * scaleY,
+      },
+    ]);
+  }, [calibrated, points.length]);
+
+  const reset = () => {
+    setPoints([]);
+    setCalibrated(false);
+    setKeyCount(0);
+    setBlackKeyCount(0);
+  };
+
+  const startDetection = () => {
+    if (points.length === 4) setCalibrated(true);
+  };
+
+  return (
+    <main className="app-shell">
+      <header className="topbar">
+        <a className="wordmark" href="/">virtual<span>music</span></a>
+        <span className="prototype-label">CAMERA EXPERIMENT / 001</span>
+      </header>
+
+      <section className="intro">
+        <p className="eyebrow">FIRST EXPERIMENT</p>
+        <h1>Make a keyboard.<br /><span>Make some music.</span></h1>
+        <p className="intro-copy">
+          Show your hand-drawn piano to the camera. We’ll find its keys and map them into a playable surface.
+        </p>
+      </section>
+
+      <section className="workspace">
+        <div className="workspace-heading">
+          <div>
+            <p className="eyebrow">01 / KEYBOARD DETECTION</p>
+            <h2>{calibrated ? "Keyboard mapped" : "Show us your drawing"}</h2>
+          </div>
+          <span className={cameraReady ? "status status-live" : "status"}>
+            <span />{cameraReady ? "Camera live" : "Waiting for camera"}
+          </span>
+        </div>
+
+        <div className="camera-layout">
+          <div className="camera-panel">
+            <video ref={videoRef} className="hidden-video" playsInline muted />
+            <canvas
+              ref={liveCanvasRef}
+              className={calibrated ? "camera-canvas canvas-hidden" : "camera-canvas"}
+              onClick={handleCanvasClick}
+              aria-label="Camera preview. Select the four corners of your drawn keyboard."
+            />
+            <canvas
+              ref={warpedCanvasRef}
+              width={OUTPUT_WIDTH}
+              height={OUTPUT_HEIGHT}
+              className={calibrated ? "camera-canvas" : "camera-canvas canvas-hidden"}
+            />
+            {!cameraReady && !cameraError && <div className="camera-placeholder">Starting camera…</div>}
+            {cameraError && <div className="camera-placeholder camera-error">{cameraError}</div>}
+            {!calibrated && cameraReady && (
+              <div className="camera-hint">
+                {points.length < 4
+                  ? `Click corner ${points.length + 1} of 4 — start top-left, then go clockwise.`
+                  : "Corners selected. Ready to map your keyboard."}
+              </div>
+            )}
+          </div>
+
+          <aside className="controls-panel">
+            {calibrated ? (
+              <>
+                <p className="eyebrow">DETECTION RESULTS</p>
+                <div className="stat"><strong>{keyCount}</strong><span>white key sections</span></div>
+                <div className="stat"><strong>{blackKeyCount}</strong><span>black keys spotted</span></div>
+                <p className="helper-copy">
+                  Purple lines show the detected key divisions. The numbers are temporary key indices, not musical notes yet.
+                </p>
+                <button className="button button-secondary" onClick={reset}>Calibrate again</button>
+              </>
+            ) : (
+              <>
+                <p className="eyebrow">CALIBRATION</p>
+                <h3>Select the keyboard corners</h3>
+                <p className="helper-copy">
+                  Place the sheet flat and make sure the whole drawn keyboard is visible. Click its four outer corners in order, starting at the top-left and moving clockwise.
+                </p>
+                <ol className="corner-list">
+                  {["Top left", "Top right", "Bottom right", "Bottom left"].map((label, index) => (
+                    <li className={points.length > index ? "corner-done" : ""} key={label}>
+                      <span>{index + 1}</span>{label}
+                    </li>
+                  ))}
+                </ol>
+                <button className="button" onClick={startDetection} disabled={points.length !== 4}>
+                  Detect keys <span>↗</span>
+                </button>
+                <button className="text-button" onClick={reset} disabled={points.length === 0}>Clear points</button>
+              </>
+            )}
+          </aside>
+        </div>
+      </section>
+
+      <footer className="footer">
+        <span>VIRTUAL MUSIC / EXPERIMENT 001</span>
+        <span>Hand-drawn keyboard recognition</span>
+      </footer>
+    </main>
+  );
+}
