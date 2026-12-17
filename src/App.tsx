@@ -175,6 +175,40 @@ function detectKeyboard(canvas: HTMLCanvasElement) {
   return { boundaries, blackKeys };
 }
 
+function drawCalibration(canvas: HTMLCanvasElement, points: Point[]) {
+  const context = canvas.getContext("2d");
+  if (!context) return;
+
+  context.clearRect(0, 0, canvas.width, canvas.height);
+  if (points.length === 0) return;
+
+  context.save();
+  context.strokeStyle = "#a78bfa";
+  context.fillStyle = "#a78bfa";
+  context.lineWidth = 3;
+
+  if (points.length > 1) {
+    context.beginPath();
+    context.moveTo(points[0].x, points[0].y);
+    points.slice(1).forEach((point) => context.lineTo(point.x, point.y));
+    if (points.length === 4) context.closePath();
+    context.stroke();
+  }
+
+  points.forEach((point, index) => {
+    context.beginPath();
+    context.arc(point.x, point.y, 11, 0, Math.PI * 2);
+    context.fill();
+    context.font = "700 16px system-ui";
+    context.textAlign = "center";
+    context.textBaseline = "middle";
+    context.fillStyle = "#17131f";
+    context.fillText(String(index + 1), point.x, point.y);
+    context.fillStyle = "#a78bfa";
+  });
+  context.restore();
+}
+
 function drawDetection(
   canvas: HTMLCanvasElement,
   boundaries: number[],
@@ -303,8 +337,14 @@ export default function App() {
           source.width = video.videoWidth;
           source.height = video.videoHeight;
         }
+        if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
+          canvas.width = video.videoWidth;
+          canvas.height = video.videoHeight;
+        }
+
         if (calibrated && pointsRef.current.length === 4) {
           sourceContext.drawImage(video, 0, 0, source.width, source.height);
+          drawCalibration(canvas, pointsRef.current);
           if (time - lastDetection > 300) {
             const success = rectifyFrame(source, warped, pointsRef.current);
             if (success) {
@@ -315,30 +355,8 @@ export default function App() {
             }
             lastDetection = time;
           }
-          context.clearRect(0, 0, canvas.width, canvas.height);
         } else {
-          if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
-            canvas.width = video.videoWidth;
-            canvas.height = video.videoHeight;
-          }
-          context.clearRect(0, 0, canvas.width, canvas.height);
-          pointsRef.current.forEach((point, index) => {
-            context.beginPath();
-            context.arc(point.x, point.y, 10, 0, Math.PI * 2);
-            context.fillStyle = "#a78bfa";
-            context.fill();
-            context.font = "bold 18px system-ui";
-            context.fillStyle = "#171717";
-            context.fillText(String(index + 1), point.x - 5, point.y + 6);
-          });
-          if (pointsRef.current.length > 1) {
-            context.beginPath();
-            context.moveTo(pointsRef.current[0].x, pointsRef.current[0].y);
-            pointsRef.current.slice(1).forEach((point) => context.lineTo(point.x, point.y));
-            context.strokeStyle = "#a78bfa";
-            context.lineWidth = 3;
-            context.stroke();
-          }
+          drawCalibration(canvas, pointsRef.current);
         }
       }
 
@@ -403,26 +421,34 @@ export default function App() {
 
         <div className="camera-layout">
           <div className="camera-panel">
-            <video ref={videoRef} className={calibrated ? "camera-video video-hidden" : "camera-video"} playsInline muted />
+            <video ref={videoRef} className="camera-video" playsInline muted />
             <canvas
               ref={liveCanvasRef}
-              className={calibrated ? "camera-canvas canvas-hidden" : "camera-canvas live-overlay"}
+              className="camera-canvas live-overlay"
               onClick={handleCanvasClick}
               aria-label="Camera preview. Select the four corners of your drawn keyboard."
             />
-            <canvas
-              ref={warpedCanvasRef}
-              width={OUTPUT_WIDTH}
-              height={OUTPUT_HEIGHT}
-              className={calibrated ? "camera-canvas" : "camera-canvas canvas-hidden"}
-            />
+            <div className={calibrated ? "rectified-panel" : "rectified-panel rectified-hidden"}>
+              <p className="eyebrow">RECTIFIED KEYBOARD</p>
+              <canvas
+                ref={warpedCanvasRef}
+                width={OUTPUT_WIDTH}
+                height={OUTPUT_HEIGHT}
+                className="rectified-canvas"
+              />
+            </div>
             {!cameraReady && !cameraError && <div className="camera-placeholder">Starting camera…</div>}
             {cameraError && <div className="camera-placeholder camera-error">{cameraError}</div>}
             {!calibrated && cameraReady && (
               <div className="camera-hint">
                 {points.length < 4
-                  ? `Click corner ${points.length + 1} of 4 — start top-left, then go clockwise.`
-                  : "Corners selected. Ready to map your keyboard."}
+                  ? [
+                      "Click 1: left end of the black-key edge.",
+                      "Click 2: right end of the black-key edge.",
+                      "Click 3: right end of the white-key edge.",
+                      "Click 4: left end of the white-key edge.",
+                    ][points.length]
+                  : "Four corners selected. Check the purple outline before detecting."}
               </div>
             )}
           </div>
@@ -434,7 +460,7 @@ export default function App() {
                 <div className="stat"><strong>{keyCount}</strong><span>white key sections</span></div>
                 <div className="stat"><strong>{blackKeyCount}</strong><span>black keys spotted</span></div>
                 <p className="helper-copy">
-                  Purple lines show the detected key divisions. The numbers are temporary key indices, not musical notes yet.
+                  The camera preview stays visible on the left. The corrected view on the right shows the keyboard flattened for detection. Purple lines and numbers are provisional detections, not musical notes yet.
                 </p>
                 <button className="button button-secondary" onClick={reset}>Calibrate again</button>
               </>
@@ -443,7 +469,7 @@ export default function App() {
                 <p className="eyebrow">CALIBRATION</p>
                 <h3>Select the keyboard corners</h3>
                 <p className="helper-copy">
-                  Place the sheet flat and make sure the whole drawn keyboard is visible. Click its four outer corners in order, starting at the top-left and moving clockwise.
+                  Keep the black keys on one side of the drawing. Click the four outer corners in the order shown in the camera hint: first the two ends of the black-key edge, then the two ends of the opposite edge. Left and right refer to what you see in the camera preview.
                 </p>
                 <ol className="corner-list">
                   {["Top left", "Top right", "Bottom right", "Bottom left"].map((label, index) => (
