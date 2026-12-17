@@ -233,6 +233,7 @@ export default function App() {
   const [calibrated, setCalibrated] = useState(false);
   const [keyCount, setKeyCount] = useState(0);
   const [blackKeyCount, setBlackKeyCount] = useState(0);
+  const [rectificationError, setRectificationError] = useState("");
 
   pointsRef.current = points;
 
@@ -319,10 +320,13 @@ export default function App() {
           if (time - lastDetection > 300) {
             const success = rectifyFrame(source, warped, pointsRef.current);
             if (success) {
+              setRectificationError("");
               const detected = detectKeyboard(warped);
               setKeyCount(detected.boundaries.length - 1);
               setBlackKeyCount(detected.blackKeys.length);
               drawDetection(warped, detected.boundaries, detected.blackKeys);
+            } else {
+              setRectificationError("Perspective correction failed. Please reset the calibration and select four distinct corners around the keyboard.");
             }
             lastDetection = time;
           }
@@ -355,6 +359,7 @@ export default function App() {
     setCalibrated(false);
     setKeyCount(0);
     setBlackKeyCount(0);
+    setRectificationError("");
   };
 
   const startDetection = () => {
@@ -431,6 +436,7 @@ export default function App() {
             </div>
             <div className={calibrated ? "rectified-panel" : "rectified-panel rectified-hidden"}>
               <p className="eyebrow">RECTIFIED KEYBOARD</p>
+              {rectificationError && <p className="rectification-error" role="alert">{rectificationError}</p>}
               <canvas
                 ref={warpedCanvasRef}
                 width={OUTPUT_WIDTH}
