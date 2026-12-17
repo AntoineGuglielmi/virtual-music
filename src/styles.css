@@ -84,3 +84,5 @@ h3 { margin: 0 0 12px; font-size: 19px; letter-spacing: -.04em; }
 }
 
 .rectification-error { margin: 0 0 10px; color: #f0a8a8; font-size: 12px; line-height: 1.5; }
+
+.source-canvas { display: none; }
