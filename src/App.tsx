@@ -121,61 +121,86 @@ function detectKeyboard(canvas: HTMLCanvasElement) {
   if (!context) return { boundaries: [0, OUTPUT_WIDTH], blackKeys: [] as number[] };
 
   const { data } = context.getImageData(0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT);
-  const darknessByColumn = new Array<number>(OUTPUT_WIDTH).fill(0);
-  const startY = Math.floor(OUTPUT_HEIGHT * 0.48);
-  const endY = Math.floor(OUTPUT_HEIGHT * 0.94);
-  const sampleCount = endY - startY;
+  const isDark = (x: number, y: number) => {
+    const index = (y * OUTPUT_WIDTH + x) * 4;
+    const luminance = data[index] * 0.299 + data[index + 1] * 0.587 + data[index + 2] * 0.114;
+    return luminance < 135;
+  };
+
+  // White-key separators run through most of the lower half. A low ratio
+  // tolerates hand-drawn, slightly diagonal strokes without mistaking the
+  // two horizontal rails for vertical separators.
+  const lowerTop = Math.floor(OUTPUT_HEIGHT * 0.43);
+  const lowerBottom = Math.floor(OUTPUT_HEIGHT * 0.96);
+  const columnScores = new Array<number>(OUTPUT_WIDTH).fill(0);
 
   for (let x = 0; x < OUTPUT_WIDTH; x += 1) {
-    let darkPixels = 0;
-    for (let y = startY; y < endY; y += 2) {
-      const index = (y * OUTPUT_WIDTH + x) * 4;
-      const luminance = data[index] * 0.299 + data[index + 1] * 0.587 + data[index + 2] * 0.114;
-      if (luminance < DARK_THRESHOLD) darkPixels += 1;
+    let dark = 0;
+    for (let y = lowerTop; y < lowerBottom; y += 1) {
+      if (isDark(x, y)) dark += 1;
     }
-    darknessByColumn[x] = darkPixels / (sampleCount / 2);
+    columnScores[x] = dark / (lowerBottom - lowerTop);
   }
 
-  const groups: number[] = [];
+  // Smooth the profile to join small gaps caused by pencil texture and glare.
+  const smoothed = columnScores.map((_, x) => {
+    let total = 0;
+    for (let offset = -3; offset <= 3; offset += 1) {
+      total += columnScores[Math.min(OUTPUT_WIDTH - 1, Math.max(0, x + offset))];
+    }
+    return total / 7;
+  });
+
+  const rawGroups: Array<{ start: number; end: number }> = [];
   let groupStart = -1;
-  for (let x = 8; x < OUTPUT_WIDTH - 8; x += 1) {
-    if (darknessByColumn[x] > 0.2) {
+  for (let x = 12; x < OUTPUT_WIDTH - 12; x += 1) {
+    if (smoothed[x] > 0.075) {
       if (groupStart === -1) groupStart = x;
     } else if (groupStart !== -1) {
-      const center = Math.round((groupStart + x - 1) / 2);
-      if (center > OUTPUT_WIDTH * 0.025 && center < OUTPUT_WIDTH * 0.975) groups.push(center);
+      if (x - groupStart >= 2) rawGroups.push({ start: groupStart, end: x - 1 });
       groupStart = -1;
     }
   }
-  if (groupStart !== -1) groups.push(Math.round((groupStart + OUTPUT_WIDTH - 9) / 2));
+  if (groupStart !== -1 && OUTPUT_WIDTH - 12 - groupStart >= 2) {
+    rawGroups.push({ start: groupStart, end: OUTPUT_WIDTH - 13 });
+  }
 
-  const filtered = groups.filter((value, index) => {
-    if (index === 0) return true;
-    return value - groups[index - 1] > OUTPUT_WIDTH * 0.035;
-  });
+  const candidates = rawGroups.map((group) => Math.round((group.start + group.end) / 2));
+  const minSpacing = OUTPUT_WIDTH * 0.035;
+  const filtered: number[] = [];
+  for (const candidate of candidates) {
+    if (filtered.length === 0 || candidate - filtered[filtered.length - 1] >= minSpacing) {
+      filtered.push(candidate);
+    } else {
+      const previous = filtered[filtered.length - 1];
+      const previousScore = smoothed[previous];
+      if (smoothed[candidate] > previousScore) filtered[filtered.length - 1] = candidate;
+    }
+  }
+
   const boundaries = [0, ...filtered, OUTPUT_WIDTH];
-
   const blackKeys: number[] = [];
+
+  // Black keys occupy compact, dark blocks near the upper edge of the keyboard.
+  // Evaluate each white-key cell independently, ignoring its outer margins.
   for (let key = 0; key < boundaries.length - 1; key += 1) {
     const left = boundaries[key];
     const right = boundaries[key + 1];
-    const innerLeft = Math.floor(left + (right - left) * 0.18);
-    const innerRight = Math.ceil(right - (right - left) * 0.18);
-    const top = Math.floor(OUTPUT_HEIGHT * 0.08);
+    const innerLeft = Math.floor(left + (right - left) * 0.12);
+    const innerRight = Math.ceil(right - (right - left) * 0.12);
+    const top = Math.floor(OUTPUT_HEIGHT * 0.06);
     const bottom = Math.floor(OUTPUT_HEIGHT * 0.43);
     let dark = 0;
     let total = 0;
 
-    for (let y = top; y < bottom; y += 3) {
-      for (let x = innerLeft; x < innerRight; x += 3) {
-        const index = (y * OUTPUT_WIDTH + x) * 4;
-        const luminance = data[index] * 0.299 + data[index + 1] * 0.587 + data[index + 2] * 0.114;
-        if (luminance < DARK_THRESHOLD) dark += 1;
+    for (let y = top; y < bottom; y += 2) {
+      for (let x = innerLeft; x < innerRight; x += 2) {
+        if (isDark(x, y)) dark += 1;
         total += 1;
       }
     }
 
-    if (total > 0 && dark / total > 0.22) blackKeys.push(key);
+    if (total > 0 && dark / total > 0.13) blackKeys.push(key);
   }
 
   return { boundaries, blackKeys };
