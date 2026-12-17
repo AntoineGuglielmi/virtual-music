@@ -462,7 +462,7 @@ export default function App() {
                 <div className="stat"><strong>{keyCount}</strong><span>white key sections</span></div>
                 <div className="stat"><strong>{blackKeyCount}</strong><span>black keys spotted</span></div>
                 <p className="helper-copy">
-                  The camera preview stays visible on the left. The corrected view on the right shows the keyboard flattened for detection. Purple lines and numbers are provisional detections, not musical notes yet.
+                  The live camera preview stays visible above. The corrected view below shows the keyboard flattened for detection. Purple lines and numbers are provisional detections, not musical notes yet.
                 </p>
                 <button className="button button-secondary" onClick={reset}>Calibrate again</button>
               </>
@@ -474,7 +474,12 @@ export default function App() {
                   Keep the black keys on one side of the drawing. Click the four outer corners in the order shown in the camera hint: first the two ends of the black-key edge, then the two ends of the opposite edge. Left and right refer to what you see in the camera preview.
                 </p>
                 <ol className="corner-list">
-                  {["Top left", "Top right", "Bottom right", "Bottom left"].map((label, index) => (
+                  {[
+                    "Left end · black-key edge",
+                    "Right end · black-key edge",
+                    "Right end · white-key edge",
+                    "Left end · white-key edge",
+                  ].map((label, index) => (
                     <li className={points.length > index ? "corner-done" : ""} key={label}>
                       <span>{index + 1}</span>{label}
                     </li>
