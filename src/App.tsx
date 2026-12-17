@@ -395,6 +395,7 @@ export default function App() {
         <div className="camera-layout">
           <div className="preview-column">
             <div className="camera-panel">
+              <canvas ref={sourceCanvasRef} className="source-canvas" aria-hidden="true" />
               <video ref={videoRef} className="camera-video" playsInline muted />
               <canvas
                 ref={liveCanvasRef}
